@@ -261,13 +261,13 @@ footer{border-top:1px solid var(--line);padding:50px 0 30px;color:var(--muted);f
   .rank-row .hide{display:none}
   }
 
-/* ── AD (Kakao AdFit) ── 페이지당 4개(섹션마다 1개) */
+/* ── AD (Kakao AdFit) ── 페이지당 4개(첫 화면 1개 + 섹션마다 1개) */
 /* 아래 광고: 한 줄에 가운데 정렬, 광고 사이 32px. 위아래로 구분선 */
 .ad-slot{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:32px;padding:24px 16px;border-top:1px solid var(--line)}
 /* 광고 칸마다 제 크기를 고정한다. 안 그러면 320x100이 화면 전체 폭으로 늘어나 흰 띠가 된다 */
 .ad-box{flex:0 0 auto;max-width:100%}
 /* 300x250 광고 칸: 가운데 정렬 */
-.ad-grid{display:grid;grid-template-columns:repeat(auto-fill,300px);justify-content:center;gap:24px 32px;max-width:calc(300px*3 + 32px*2 + 32px);margin:0 auto;padding:32px 16px;border-top:1px solid var(--line)}
+.ad-grid{display:grid;grid-template-columns:repeat(auto-fit,300px);justify-content:center;gap:24px 32px;max-width:calc(300px*3 + 32px*2 + 32px);margin:0 auto;padding:32px 16px;border-top:1px solid var(--line)}
 .ad-300{width:300px;height:250px}
 .ad-grid-top{border-top:0;padding:28px 0 8px}
 </style>
@@ -307,6 +307,18 @@ footer{border-top:1px solid var(--line);padding:50px 0 30px;color:var(--muted);f
     <div class="chips" id="hotChips"></div>
   </div>
 </div></header>
+
+<!-- 첫 화면 300x250 광고 1개. 검색창 바로 아래라 들어오자마자 보인다(보인 광고만 노출로 잡혀 수익이 난다).
+     애드핏은 한 페이지에 광고단위를 4개까지만 내보낸다(넘치면 "페이지 당 4개만 가능" 경고와 함께 무시).
+     그래서 모두 4개만 둔다: 첫 화면 · 키워드 확장 · 활용 · 지금 뜨는 검색어. -->
+<div class="ad-grid ad-grid-top" id="ad-hero">
+  <div class="ad-box ad-300"><!-- 첫 화면 1번 -->
+    <ins class="kakao_ad_area" style="display:none;"
+         data-ad-unit="DAN-WgyoKayL9YMaJHN7"
+         data-ad-width="300"
+         data-ad-height="250"></ins>
+  </div>
+</div>
 
 <div class="wrap"><div id="result"></div></div>
 
@@ -389,17 +401,6 @@ footer{border-top:1px solid var(--line);padding:50px 0 30px;color:var(--muted);f
   <div class="trends" id="trends"></div>
 </div></section>
 
-<!-- 맨 아래 300x250 광고 1개.
-     애드핏은 한 페이지에 광고단위를 4개까지만 내보낸다(넘치면 "페이지 당 4개만 가능" 경고와 함께 무시).
-     그래서 섹션마다 1개씩, 모두 4개만 둔다: 키워드 확장 · 활용 · 지금 뜨는 검색어 · 맨 아래. -->
-<div class="ad-grid" id="ad-bottom">
-  <div class="ad-box ad-300"><!-- 1번 -->
-    <ins class="kakao_ad_area" style="display:none;"
-         data-ad-unit="DAN-WgyoKayL9YMaJHN7"
-         data-ad-width="300"
-         data-ad-height="250"></ins>
-  </div>
-</div>
 <script src="https://t1.kakaocdn.net/kas/static/ba.min.js" async></script>
 
 <footer><div class="wrap">

@@ -4,7 +4,7 @@
       "src": "api/index.py",
       "use": "@vercel/python",
       "config": {
-        "includeFiles": ["server.py", "index.html", "setup.html", "docs/**", "posts/**"],
+        "includeFiles": ["server.py", "index.html", "setup.html", "ads.txt", "docs/**", "posts/**"],
         "maxDuration": 300
       }
     }

@@ -536,6 +536,17 @@ def pick_provider(provider):
     return provider
 
 
+# 폴백이 생겼을 때 화면에 보여 줄 짧은 설명. 모델 이름은 빼고 이유만 한 줄로 적습니다.
+FALLBACK_WHY = {"응답 늦음": "응답이 늦어서", "무료 한도 초과": "무료 한도를 다 써서",
+                "붐빔": "서버가 붐벼서", "서버 오류": "서버 오류가 나서"}
+
+
+def fallback_note(skipped):
+    """skipped: [(모델, 이유)] — 대체 모델로 답했을 때만 화면용 한 줄 설명을 돌려줍니다."""
+    why = list(dict.fromkeys(FALLBACK_WHY.get(r, r) for _, r in skipped))
+    return (f"{', '.join(why)} 대체 모델로 답했어요" if why else "")
+
+
 def ask_gemini(system, data, schema):
     body = {
         "systemInstruction": {"parts": [{"text": system}]},
@@ -559,15 +570,16 @@ def ask_gemini(system, data, schema):
                     time.sleep(5)
                     continue
                 if code in REASON or "timed out" in str(e):
-                    skipped.append(f"{model} {REASON.get(code, '응답 늦음')}")
+                    skipped.append((model, REASON.get(code, "응답 늦음")))
                     break
                 raise AIError(gemini_friendly(e))
         if res is not None:
             break
+    skipped_text = " · ".join(f"{m} {r}" for m, r in skipped)
     if res is None:
-        if all("한도" in x for x in skipped):
+        if all(r == "무료 한도 초과" for _, r in skipped):
             raise AIError(f"Gemini 무료 사용량을 모든 모델({', '.join(models)})에서 다 썼어요. 잠시 뒤나 내일 다시 해 주세요")
-        raise AIError(f"Gemini 모델을 모두 써 봤지만 답을 못 받았어요 ({' · '.join(skipped)}). 몇 분 뒤 다시 해 주세요 (열쇠 문제가 아니에요)")
+        raise AIError(f"Gemini 모델을 모두 써 봤지만 답을 못 받았어요 ({skipped_text}). 몇 분 뒤 다시 해 주세요 (열쇠 문제가 아니에요)")
     cand = (res.get("candidates") or [{}])[0]
     if cand.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST"):
         raise AIError("AI가 이 요청에 대한 답을 거절했어요")
@@ -577,7 +589,9 @@ def ask_gemini(system, data, schema):
         "input": u.get("promptTokenCount", 0),
         "output": u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0),
         "cost_usd": 0, "note": "무료 사용량 안에서는 0원",
-        "fallback": bool(skipped) and f"{' · '.join(skipped)} → {model}로 답했어요"}
+        # fallback은 디버깅용 자세한 기록(어떤 모델이 왜 빠졌는지), fallback_note는 화면에 보여 줄 짧은 설명
+        "fallback": bool(skipped) and f"{skipped_text} → {model}로 답했어요",
+        "fallback_note": fallback_note(skipped)}
 
 
 def ask_claude(system, data, schema):

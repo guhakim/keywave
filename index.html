@@ -137,6 +137,9 @@ table.ex{width:100%;border-collapse:collapse;font-size:14px;min-width:620px}
 .ex th{color:var(--muted);font-weight:500;font-size:12px;background:var(--bg2);cursor:pointer}
 .ex td.kwc{cursor:pointer}.ex td.kwc:hover{color:var(--accent)}
 .ex td.src{color:var(--muted);font-size:12px;text-align:left}
+/* 검색량이 없는 자동완성 전용 키워드 표시 */
+.novol-badge{display:inline-block;margin-left:6px;font-size:11px;font-weight:700;line-height:1.5;color:#fbbf24;background:#3a2e14;border-radius:4px;padding:0 6px;vertical-align:middle;white-space:nowrap}
+.ex tr.novol td:first-child{box-shadow:inset 3px 0 0 #fbbf24}
 @media (max-width:760px){.ex-form{grid-template-columns:1fr}}
 .nnews{font-size:12px;color:#03c75a;margin-left:6px;white-space:nowrap}
 .nnews:hover{text-decoration:underline}
@@ -642,6 +645,8 @@ const naverNews=k=>`https://search.naver.com/search.naver?where=news&query=${enc
 /* ---------- 🔎 키워드 확장: 검색광고 연관 키워드 + 자동완성, 포함/제외 필터, CSV ---------- */
 const SRC_NAME={"검색광고":"검색광고","naver":"네이버","google":"구글","daum":"다음","bing":"빙","yahoo":"야후","youtube":"유튜브","etc":"DuckDuckGo"};
 let exData=null, exSort={key:"total",dir:-1};
+// 열을 처음 누를 때의 정렬 방향. 글÷검색량은 낮을수록 좋아서 처음 누르면 낮은 값부터(오름차순) 보여 줍니다
+const EX_FIRST_DIR={keyword:1,ratio:1};
 const exDocs={}, exDocsPending=new Set(); // 키워드별 블로그 누적 글 수 (화면 위 30개만 자동으로 가져옴)
 const DOCS_AUTO=30;
 const ratioOf=x=>{const d=exDocs[x.keyword], t=num(x.pc)+num(x.mobile); return typeof d==="number"&&t?d/t:null;};
@@ -664,48 +669,64 @@ async function runExpand(){
 
 function filteredExpand(){
   const inc=words5(exInc.value).map(norm), exc=words5(exExc.value).map(norm);
-  let excluded=0;
+  const vMin=+fVolMin.value||0, vMax=+fVolMax.value||Infinity, mob=+fMob.value||0, ctr=+fCtr.value||0;
+  const advOn=fVolMin.value||fVolMax.value||fComp.value||fMob.value||fCtr.value;
+  // 왜 빠졌는지 따로 셉니다: 포함할 단어 조건에서 빠진 수 / 제외할 단어로 뺀 수 / 검색량 조건으로 뺀 수
+  let excluded=0, missedInc=0, missedVol=0;
   const rows=exData.items.filter(x=>{
     const k=norm(x.keyword);
-    if(inc.length&&!inc.some(w=>k.includes(w))) return false;
+    if(inc.length&&!inc.some(w=>k.includes(w))){missedInc++;return false}
     if(exc.some(w=>k.includes(w))){excluded++;return false}
-    if(exVolOnly.checked&&x.pc==null) return false;
+    if(exVolOnly.checked&&x.pc==null){missedVol++;return false}
     // 고급 필터 (하나라도 쓰면 검색량 없는 키워드는 제외)
-    const vMin=+fVolMin.value||0, vMax=+fVolMax.value||Infinity, mob=+fMob.value||0, ctr=+fCtr.value||0;
-    if(fVolMin.value||fVolMax.value||fComp.value||fMob.value||fCtr.value){
-      if(x.pc==null) return false;
+    if(advOn){
+      if(x.pc==null){missedVol++;return false}
       // "<10"은 0~9 사이라 정확한 값을 몰라요. 그래서 '확실히' 조건에 맞는 것만 남깁니다.
       const hiOf=v=>typeof v==="number"?v:9;            // 가장 클 때
       const lo=num(x.pc)+num(x.mobile), hi=hiOf(x.pc)+hiOf(x.mobile);
-      if(lo<vMin||hi>vMax) return false;
-      if(fComp.value&&x.comp!==fComp.value) return false;
+      if(lo<vMin||hi>vMax){missedVol++;return false}
+      if(fComp.value&&x.comp!==fComp.value){missedVol++;return false}
       const mobShareMin=num(x.mobile)/((num(x.mobile)+hiOf(x.pc))||1)*100; // 모바일 비율이 가장 낮을 때
-      if(mob&&mobShareMin<mob) return false;
-      if(ctr&&avgCtr(x)<ctr) return false;
+      if(mob&&mobShareMin<mob){missedVol++;return false}
+      if(ctr&&avgCtr(x)<ctr){missedVol++;return false}
     }
     return true;
   }).map(x=>({...x,total:totalOf(x)}));
-  const val=(x,k)=>k==="keyword"?x.keyword:k==="comp"?(COMP_RANK[x.comp]||0):k==="total"?(x.total??-1):k==="ctr"?(x.ctr?avgCtr(x):-1):k==="docs"?(typeof exDocs[x.keyword]==="number"?exDocs[x.keyword]:Infinity*exSort.dir):k==="ratio"?(ratioOf(x)??Infinity*exSort.dir):(x[k]==null?-1:num(x[k]));
-  rows.sort((a,b)=>(val(a,exSort.key)>val(b,exSort.key)?1:val(a,exSort.key)<val(b,exSort.key)?-1:0)*exSort.dir);
-  return {rows,excluded};
+  // 비어 있는 값(검색량 없음/"-"/불러오기 전)은 정렬 방향과 상관없이 맨 아래로 갑니다
+  const val=(x,k)=>k==="keyword"?x.keyword:k==="comp"?(x.comp==null?null:(COMP_RANK[x.comp]||0)):k==="total"?(x.total??null):k==="ctr"?(x.ctr?avgCtr(x):null):k==="docs"?(typeof exDocs[x.keyword]==="number"?exDocs[x.keyword]:null):k==="ratio"?ratioOf(x):(x[k]==null?null:num(x[k]));
+  rows.sort((a,b)=>{
+    const va=val(a,exSort.key), vb=val(b,exSort.key);
+    if(va==null||vb==null) return va==null?(vb==null?0:1):-1; // 한쪽이라도 값이 없으면 방향과 상관없이 뒤로
+    return (va>vb?1:va<vb?-1:0)*exSort.dir;
+  });
+  return {rows,excluded,missedInc,missedVol};
 }
 
 function renderExpand(){
   if(!exData) return;
-  const {rows,excluded}=filteredExpand(), SHOW=300;
+  const {rows,excluded,missedInc,missedVol}=filteredExpand(), SHOW=300;
+  const total=exData.items.length, novol=rows.filter(x=>x.pc==null).length;
+  // 줄어든 수를 이유별로 나눠서 보여 줍니다 (포함 조건에서 빠진 수 / 제외 단어로 뺀 수 / 검색량 조건으로 뺀 수)
+  const cutOn={inc:words5(exInc.value).length>0, exc:words5(exExc.value).length>0, vol:exVolOnly.checked||!!(fVolMin.value||fVolMax.value||fComp.value||fMob.value||fCtr.value)};
+  const cuts=[];
+  if(missedInc||cutOn.inc) cuts.push(`포함할 단어 조건에서 빠짐 <b>${fmt(missedInc)}개</b>`);
+  if(excluded||cutOn.exc) cuts.push(`제외할 단어로 뺌 <b>${fmt(excluded)}개</b>`);
+  if(missedVol||cutOn.vol) cuts.push(`검색량 조건으로 뺌 <b>${fmt(missedVol)}개</b>`);
+  const novolNote=novol?` · 검색량 없음 ${fmt(novol)}개 포함`:"";
+  const countLine=cuts.length?`확장 결과 <b>${fmt(rows.length)}개</b>${novolNote} · ${cuts.join(" · ")} · 전체 <b>${fmt(total)}개</b>`:`확장 결과 <b>${fmt(rows.length)}개</b> (전체)${novolNote}`;
   const cols=[["keyword","키워드"],["sources","출처"],["pc","PC"],["mobile","모바일"],["total","합계"],["comp","광고 경쟁"],["docs","블로그 글"],["ratio","글÷검색량"],["ctr","광고 클릭률 PC/모바일"]];
   exOut.innerHTML=`
     ${exData.errors.length?`<p style="color:#fbbf24;font-size:13px;margin-top:14px">⚠️ ${exData.errors.map(esc).join(" · ")}</p>`:""}
-    <div class="ex-bar"><span>확장 결과 <b>${fmt(rows.length)}개</b> · 제외된 키워드 <b>${fmt(excluded)}개</b> · 전체 ${fmt(exData.items.length)}개 (시드: ${exData.seeds.map(esc).join(", ")})</span>
+    <div class="ex-bar"><span>${countLine} (시드: ${exData.seeds.map(esc).join(", ")})</span>
       <span><button id="exCopy">키워드 전체 복사</button> <button id="exCsv">CSV 다운로드</button></span></div>
     <div class="ex-wrap"><table class="ex"><thead><tr>${cols.map(([k,l])=>`<th data-k="${k}">${l}${exSort.key===k?(exSort.dir<0?" ▼":" ▲"):""}</th>`).join("")}</tr></thead>
-    <tbody>${rows.slice(0,SHOW).map(x=>`<tr><td class="kwc" data-w="${esc(x.keyword)}">${esc(x.keyword)}</td><td class="src">${x.sources.map(s=>SRC_NAME[s]||s).join(", ")}</td>
+    <tbody>${rows.slice(0,SHOW).map(x=>`<tr${x.pc==null?` class="novol"`:''}><td class="kwc" data-w="${esc(x.keyword)}">${esc(x.keyword)}${x.pc==null?`<span class="novol-badge">검색량 없음</span>`:""}</td><td class="src">${x.sources.map(s=>SRC_NAME[s]||s).join(", ")}</td>
       <td>${x.pc==null?"-":fmt(x.pc)}</td><td>${x.mobile==null?"-":fmt(x.mobile)}</td><td>${x.total==null?"-":fmt(x.total)+(exact(x.pc,x.mobile)?"":"+")}</td><td>${x.comp?esc(x.comp):"-"}</td><td>${docsCell(x)}</td><td>${ratioCell(x)}</td><td>${x.ctr?`${x.ctr.pc??"-"}% / ${x.ctr.mobile??"-"}%`:"-"}</td></tr>`).join("")}</tbody></table></div>
     ${rows.length>SHOW?`<p class="ex-bar"><span>화면에는 ${SHOW}개까지만 보여요. 나머지 ${fmt(rows.length-SHOW)}개도 <b>키워드 전체 복사</b>와 <b>CSV 다운로드</b>에는 모두 들어가요.</span></p>`:""}
     <p class="ex-bar"><span><b>블로그 글</b>은 표 <b>위쪽 ${DOCS_AUTO}개</b>만 자동으로 불러와요 (무료 한도 아끼기). 정렬·필터를 바꾸면 새로 위에 온 키워드도 불러와요. <b>글÷검색량</b>이 낮을수록 검색에 비해 글이 적어요.</span></p>
-    <p class="ex-bar">"-"는 검색량이 없는 자동완성 키워드예요. 합계 뒤 "+"는 "&lt;10"이 섞여 있어 실제보다 조금 많을 수 있다는 뜻이에요.</p>`;
+    <p class="ex-bar"><span><span class="novol-badge">검색량 없음</span> 배지가 붙은 줄은 사이트 자동완성에만 나온 키워드라 검색량이 없어요(PC·모바일·합계는 "-"). 합계 뒤 "+"는 "&lt;10"이 섞여 있어 실제보다 조금 많을 수 있다는 뜻이에요.</span></p>`;
   fetchDocsFor(rows.slice(0,DOCS_AUTO));
-  exOut.querySelectorAll("th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k; if(k==="sources")return; exSort={key:k,dir:exSort.key===k?-exSort.dir:(k==="keyword"?1:-1)}; renderExpand()});
+  exOut.querySelectorAll("th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k; if(k==="sources")return; exSort={key:k,dir:exSort.key===k?-exSort.dir:(EX_FIRST_DIR[k]??-1)}; renderExpand()});
   exOut.querySelectorAll("[data-w]").forEach(td=>td.onclick=()=>{kw.value=td.dataset.w;analyze()});
   exCopy.onclick=()=>{const t=rows.map(x=>x.keyword).join("\n");(navigator.clipboard?.writeText(t)||Promise.reject()).then(()=>toast(`키워드 ${rows.length}개를 복사했어요`),()=>toast("복사가 안 돼요"))};
   exCsv.onclick=()=>{
@@ -736,7 +757,7 @@ async function runExpandAI(){
   const {rows}=filteredExpand();
   const send=rows.slice(0,80).map(x=>({keyword:x.keyword,pc:x.pc,mobile:x.mobile,comp:x.comp,docs:typeof exDocs[x.keyword]==="number"?exDocs[x.keyword]:null}));
   if(!send.length) return toast("보낼 키워드가 없어요");
-  exAIGo.disabled=true; exAIGo.textContent="AI가 고르는 중… (보통 20~60초)";
+  exAIGo.disabled=true; exAIGo.textContent="AI가 고르는 중… (보통 20~90초)";
   let d; try{ const r=await fetch("/api/ai_expand",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider:exAIProv.value,seeds:exData.seeds,rows:send})}); d=await r.json(); if(!r.ok) throw new Error(d.error); }
   catch(err){ d={error_note:err.message}; }
   exAIGo.disabled=false; exAIGo.textContent="AI로 다시 고르기";
@@ -753,7 +774,7 @@ async function runExpandAI(){
       <div class="ai-box"><h5>🧩 검색 의도별 묶음</h5>${x.groups.map(g=>`<p style="font-size:13px;margin-bottom:6px"><b>${esc(g.name)}</b> <small style="color:var(--muted)">${esc(g.intent)}</small></p><div class="chips" style="justify-content:flex-start;margin-bottom:10px">${g.keywords.map(w=>`<button class="chip" data-w="${esc(w)}">${esc(w)}</button>`).join("")}</div>`).join("")}</div>
       <div class="ai-box"><h5>🚫 피하면 좋은 키워드</h5>${x.avoid.length?`<table>${x.avoid.map(a=>`<tr><td>${esc(a.keyword)}</td><td>${esc(a.why)}</td></tr>`).join("")}</table>`:`<p style="font-size:13px;color:var(--muted)">없어요</p>`}</div>
     </div>
-    <p class="ai-foot">${d.cached?"♻️ 1시간 안에 같은 목록으로 만든 결과예요 (추가 비용 없음) · ":""}보낸 키워드 ${d.sent}개 · 모델: ${esc(d.model)} · 토큰 입력 ${fmt(d.usage.input)} / 출력 ${fmt(d.usage.output)} · ${d.provider==="gemini"?"무료 사용량 사용 (0원)":`비용 약 $${d.usage.cost_usd} (추정)`}${d.usage.fallback?` · ⚠️ ${esc(d.usage.fallback)}`:""}<br>
+    <p class="ai-foot">${d.cached?"♻️ 1시간 안에 같은 목록으로 만든 결과예요 (추가 비용 없음) · ":""}보낸 키워드 ${d.sent}개 · ${modelText(d)} · 토큰 입력 ${fmt(d.usage.input)} / 출력 ${fmt(d.usage.output)} · ${d.provider==="gemini"?"무료 사용량 사용 (0원)":`비용 약 $${d.usage.cost_usd} (추정)`}<br>
     키워드를 누르면 위에서 바로 분석해요. 블로그 글 수를 모르는(표에서 "-") 키워드는 AI가 경쟁을 판단하지 않도록 했어요.</p></div>`;
   exAIOut.querySelectorAll("[data-w]").forEach(b=>b.onclick=e=>{e.preventDefault();kw.value=b.dataset.w;analyze()});
 }
@@ -896,7 +917,7 @@ async function bindAI(k){
   const showCost=()=>cost.textContent=`${NAME[cur()]} 사용 · ${COST[cur()]} · 같은 키워드는 1시간 동안 다시 묻지 않아요`;
   sel.onchange=showCost; showCost();
   go.onclick=async()=>{
-    go.disabled=true; go.textContent="AI가 분석하는 중… (보통 20~60초)";
+    go.disabled=true; go.textContent="AI가 분석하는 중… (보통 20~90초)";
     let d; try{ const r=await fetch(`/api/ai?q=${encodeURIComponent(k)}&provider=${cur()}`); d=await r.json(); if(!r.ok) throw new Error(d.error); }
     catch(err){ d={error_note:err.message}; }
     go.disabled=false; go.textContent="AI 인사이트 다시 생성하기";
@@ -906,6 +927,12 @@ async function bindAI(k){
   };
 }
 
+// 결과 아래 모델 표시: 실제로 답을 만든 모델 하나만 보여 주고, 대체 모델이 답했을 때만 짧은 설명을 덧붙입니다
+// (자세한 폴백 기록은 d.usage.fallback에 그대로 남아 있어요)
+function modelText(d){
+  const note=d.usage?.fallback_note||(d.usage?.fallback?"응답 지연으로 대체 모델 사용":"");
+  return `모델: ${esc(d.model)}${note?` <small>(${esc(note)})</small>`:""}`;
+}
 // 서버가 AI 답을 KEYWAVE 데이터와 대조한 결과(check)를 보여줍니다
 const warnNums=list=>list?.length?`<br><small style="color:#fbbf24">⚠️ 데이터에 없는 숫자: ${list.map(esc).join(", ")}</small>`:"";
 const warnNoDocs=list=>list?.length?`<br><small style="color:#fbbf24">⚠️ 블로그 글 수를 모르는데 경쟁을 판단했어요 — 믿지 마세요</small>`:"";
@@ -932,7 +959,7 @@ function renderAI(out,d){
         <p style="font-size:13px;margin:10px 0 4px"><b>체크포인트</b></p><ul>${x.outline.checklist.map(c=>`<li>${esc(c)}</li>`).join("")}</ul>
         <button class="go" id="aiCopy" style="margin-top:12px;font-size:13px;padding:8px 14px">글 구성 복사하기</button></div>
     </div>
-    <p class="ai-foot">${d.cached?"♻️ 1시간 안에 만든 결과를 다시 보여줘요 (추가 비용 없음) · ":""}모델: ${esc(d.model)} · 토큰 입력 ${fmt(d.usage.input)} / 출력 ${fmt(d.usage.output)} · ${d.provider==="gemini"?"무료 사용량 사용 (0원)":`비용 약 $${d.usage.cost_usd} (추정)`}${d.usage.fallback?` · ⚠️ ${esc(d.usage.fallback)}`:""}<br>
+    <p class="ai-foot">${d.cached?"♻️ 1시간 안에 만든 결과를 다시 보여줘요 (추가 비용 없음) · ":""}${modelText(d)} · 토큰 입력 ${fmt(d.usage.input)} / 출력 ${fmt(d.usage.output)} · ${d.provider==="gemini"?"무료 사용량 사용 (0원)":`비용 약 $${d.usage.cost_usd} (추정)`}<br>
     AI의 판단은 참고용이에요. 해석과 추천 문장은 AI가 쓴 거예요. 숫자·키워드는 위 🔎 자동 검증에서 KEYWAVE 데이터와 대조했어요.</p></div>`;
   out.querySelectorAll("[data-w]").forEach(b=>b.onclick=()=>{kw.value=b.dataset.w;analyze()});
   document.getElementById("aiCopy").onclick=()=>{(navigator.clipboard?.writeText(outlineText)||Promise.reject()).then(()=>toast("글 구성을 복사했어요"),()=>toast("복사가 안 돼요"))};

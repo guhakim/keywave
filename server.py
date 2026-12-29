@@ -368,7 +368,7 @@ SUGGEST = {
     "google": ("https://suggestqueries.google.com/complete/search?client=firefox&hl=ko&q={q}", lambda d: d[1]),
     "naver": ("https://ac.search.naver.com/nx/ac?q={q}&st=100&r_format=json&r_enc=UTF-8&q_enc=UTF-8", lambda d: [x[0] for x in d["items"][0]]),
     "daum": ("https://suggest.search.daum.net/sushi/opensearch/pc?q={q}", lambda d: d[1]),
-    "bing": ("https://api.bing.com/osjson.aspx?query={q}", lambda d: d[1]),
+    "bing": ("https://api.bing.com/osjson.aspx?query={q}&mkt=ko-KR&setlang=ko", lambda d: d[1]),
     "yahoo": ("https://search.yahoo.com/sugg/gossip/gossip-us-ura/?output=sugg&command={q}", lambda d: [x["key"] for x in d["gossip"]["results"]]),
     "etc": ("https://duckduckgo.com/ac/?q={q}&type=list", lambda d: d[1]),
     "youtube": ("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=ko&q={q}", lambda d: d[1]),
@@ -377,14 +377,14 @@ SUGGEST = {
 
 # 첫 주소가 안 되면 이어서 써 보는 주소
 SUGGEST_ERRORS = {}  # 사이트별 마지막 실패 이유 (오류 종류와 번호만)
-SUGGEST_BACKUP = {"bing": ["https://www.bing.com/osjson.aspx?query={q}"]}
+SUGGEST_BACKUP = {"bing": ["https://www.bing.com/osjson.aspx?query={q}&mkt=ko-KR&setlang=ko"]}
 
 
 def fetch_suggest(source, keyword):
     url, parse = SUGGEST[source]
     words = None
     for u in [url, *SUGGEST_BACKUP.get(source, [])]:
-        req = urllib.request.Request(u.format(q=urllib.parse.quote(keyword)), headers={"User-Agent": UA})
+        req = urllib.request.Request(u.format(q=urllib.parse.quote(keyword)), headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9", "Accept": "application/json, */*"})
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
                 text = r.read().decode("utf-8-sig", "replace")

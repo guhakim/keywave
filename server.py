@@ -6,7 +6,7 @@
 - 급상승 검색어: 구글 트렌드 RSS
 열쇠는 같은 폴더의 .env 파일에 저장합니다 (/setup.html 에서 붙여넣기). 열쇠가 없는 칸은 비워 둡니다.
 """
-import base64, datetime, hashlib, hmac, json, os, re, threading, time, urllib.parse, urllib.request
+import base64, datetime, hashlib, hmac, json, os, queue, re, threading, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -542,6 +542,10 @@ GEMINI_MODEL = "gemini-3.8-flash"   # 무료 사용량이 있는 모델 (ai.goog
 # GEMINI_MODEL이 붐비거나(503) 무료 한도를 다 썼거나(429) 답이 늦을 때 차례로 대신 쓰는 모델.
 # 무료 한도는 모델마다 따로라서, 한 모델 한도를 다 써도 다른 모델은 쓸 수 있어요.
 GEMINI_FALLBACKS = ["gemini-2.5-flash", "gemini-flash-lite-latest"]
+# 모델별 생각 깊이. 3.8 Flash의 기본값(medium)은 느려서 가장 빠른 low로 씁니다.
+GEMINI_THINKING = {"gemini-3.8-flash": "low"}
+GEMINI_HEDGE = 12     # 이 시간(초) 안에 답이 없으면 기다리면서 다음 모델에도 동시에 물어봅니다
+GEMINI_TIMEOUT = 100  # 한 모델의 답을 기다리는 가장 긴 시간(초)
 
 
 def gemini_friendly(e):
@@ -600,33 +604,48 @@ def fallback_note(skipped):
 
 
 def ask_gemini(system, data, schema):
-    body = {
-        "systemInstruction": {"parts": [{"text": system}]},
-        "contents": [{"role": "user", "parts": [{"text": "[데이터]\n" + json.dumps(data, ensure_ascii=False)}]}],
-        "generationConfig": {"responseMimeType": "application/json", "responseSchema": gemini_schema(schema)},
-    }
-    # 모델을 차례로 써 봅니다. 붐빔(503)은 5초 쉬고 한 번 더, 한도 초과(429)·응답 늦음·서버 오류는 바로 다음 모델로.
+    def body_for(model):
+        config = {"responseMimeType": "application/json", "responseSchema": gemini_schema(schema)}
+        if model in GEMINI_THINKING:
+            config["thinkingConfig"] = {"thinkingLevel": GEMINI_THINKING[model]}
+        return {"systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": "[데이터]\n" + json.dumps(data, ensure_ascii=False)}]}],
+                "generationConfig": config}
+
+    # 첫 모델에 물어보고, 늦어지면(GEMINI_HEDGE초) 다음 모델에도 동시에 물어봐서 먼저 온 답을 씁니다.
+    # 한도 초과(429)·붐빔(503)·서버 오류는 기다리지 않고 바로 다음 모델로 넘어갑니다.
     # 열쇠가 틀린 것처럼 모델을 바꿔도 안 되는 오류는 바로 알려 줍니다.
-    models, skipped, res = [GEMINI_MODEL] + GEMINI_FALLBACKS, [], None
+    models, answers = [GEMINI_MODEL] + GEMINI_FALLBACKS, queue.Queue()
     REASON = {429: "무료 한도 초과", 503: "붐빔", 500: "서버 오류", 504: "응답 늦음"}
-    for i, model in enumerate(models):
-        for attempt in range(2):
-            try:
-                res = http_json(f"{GEMINI_BASE}/models/{model}:generateContent",
-                                {"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"}, body,
-                                timeout=120 if i == len(models) - 1 else 75)  # AI 답은 오래 걸릴 수 있어요
-                break
-            except Exception as e:
-                code = getattr(e, "code", None)
-                if code == 503 and attempt == 0:
-                    time.sleep(5)
-                    continue
-                if code in REASON or "timed out" in str(e):
-                    skipped.append((model, REASON.get(code, "응답 늦음")))
-                    break
-                raise AIError(gemini_friendly(e))
-        if res is not None:
+
+    def ask(model):
+        try:
+            answers.put((model, http_json(f"{GEMINI_BASE}/models/{model}:generateContent",
+                                          {"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"},
+                                          body_for(model), timeout=GEMINI_TIMEOUT), None))
+        except Exception as e:
+            answers.put((model, None, e))
+
+    waiting, todo, failed, res, model = [], list(models), {}, None, None
+    while res is None and (waiting or todo):
+        if todo:
+            waiting.append(todo.pop(0))
+            threading.Thread(target=ask, args=(waiting[-1],), daemon=True).start()
+        try:
+            model, res, err = answers.get(timeout=GEMINI_HEDGE if todo else GEMINI_TIMEOUT + 5)
+        except queue.Empty:
+            if todo:
+                continue  # 아직 답이 없음 → 다음 모델도 함께 물어보기
             break
+        waiting.remove(model)
+        if err is not None:
+            code = getattr(err, "code", None)
+            if code not in REASON and "timed out" not in str(err):
+                raise AIError(gemini_friendly(err))
+            failed[model] = REASON.get(code, "응답 늦음")
+    # 답한 모델보다 먼저 물어봤는데 답을 못 준 모델들 (화면의 '대체 모델' 설명에 씀)
+    before = models if res is None else models[:models.index(model)]
+    skipped = [(m, failed.get(m, "응답 늦음")) for m in before]
     skipped_text = " · ".join(f"{m} {r}" for m, r in skipped)
     if res is None:
         if all(r == "무료 한도 초과" for _, r in skipped):
@@ -821,8 +840,10 @@ def ai_insight(keyword, provider=""):
         return 200, {**hit[1], "cached": True}
 
     # 1) KEYWAVE가 가진 실제 데이터 모으기
-    a = analyze(keyword)
-    sites = suggest_all(keyword)
+    with ThreadPoolExecutor(1) as pool:  # 두 가지를 동시에 가져와서 기다리는 시간을 줄임
+        sites_job = pool.submit(suggest_all, keyword)
+        a = analyze(keyword)
+        sites = sites_job.result()
     vol = lambda x: (x["pc"] if isinstance(x["pc"], int) else 0) + (x["mobile"] if isinstance(x["mobile"], int) else 0)
     top_rel = [x["keyword"] for x in sorted(a["related"], key=vol, reverse=True)]  # 보여 주는 연관 키워드 20개 모두
     docs = blog_totals(top_rel) if OPEN_API else {}
@@ -1018,7 +1039,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": "키워드를 입력하세요"})
             try:
                 prov = urllib.parse.parse_qs(url.query).get("provider", [""])[0]
-                return self.send_json(*ai_insight(q, prov))
+                status, body = ai_insight(q, prov)
+                return self.send_json(status, body, cache=0 if "insight" not in body else docs_cache_seconds(3600))
             except Exception as e:
                 return self.send_json(502, {"error": f"AI 인사이트 오류: {e}"})
         if url.path == "/api/docs":

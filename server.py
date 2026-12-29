@@ -6,12 +6,17 @@
 - 급상승 검색어: 구글 트렌드 RSS
 열쇠는 같은 폴더의 .env 파일에 저장합니다 (/setup.html 에서 붙여넣기). 열쇠가 없는 칸은 비워 둡니다.
 """
-import base64, datetime, hashlib, hmac, json, os, re, time, urllib.parse, urllib.request
+import base64, datetime, hashlib, hmac, json, os, queue, re, threading, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+
+# 인터넷 서버(Vercel)의 시계는 영국 시간이라 9시간 늦습니다. 날짜·시각을 모두 한국 시간으로 맞춥니다.
+if hasattr(time, "tzset"):  # 윈도우에는 없는 기능 (내 컴퓨터는 이미 한국 시간)
+    os.environ["TZ"] = "KST-9"
+    time.tzset()
 
 
 ENV_PATH = os.path.join(ROOT, ".env")
@@ -108,7 +113,7 @@ def save_and_test(body):
             result["ad_test"] = f"실패: {e} — 열쇠를 다시 확인해 주세요."
     if OPEN_API:
         try:
-            result["open_test"] = f"성공! {OPEN_API['name']} 블로그 글 수: {blog_total('캠핑'):,}"
+            result["open_test"] = f"성공! {OPEN_API['name']} 블로그 글 수: {blog_total('캠핑')}"
         except Exception as e:
             result["open_test"] = f"실패: {e} — 열쇠를 다시 확인해 주세요."
     if AI_KEY and "ANTHROPIC_API_KEY" in updates:
@@ -157,9 +162,46 @@ def open_api_headers():
     return {**OPEN_API["headers"], "Content-Type": "application/json"}
 
 
+# 네이버 공지: 2027-01-25 16:00(한국 시간)부터 검색 API가 글 수(total)를 최대 200까지만 알려줍니다.
+# 그때부터 200은 "200개"가 아니라 "200개 이상"이라서, 숫자가 아닌 "200+"로 넘깁니다 ("<10"과 같은 방식).
+DOCS_CAP = 200
+DOCS_CAP_FROM = datetime.datetime(2027, 1, 25, 16, tzinfo=datetime.timezone(datetime.timedelta(hours=9))).timestamp()
+
+
+def docs_value(total, now=None):
+    capped = (time.time() if now is None else now) >= DOCS_CAP_FROM
+    return f"{DOCS_CAP}+" if capped and total >= DOCS_CAP else total
+
+
+# 같은 공지: 1초에 20번까지만 물어볼 수 있습니다. 여유 있게 1초에 약 15번으로 간격을 둡니다.
+SEARCH_GAP = 1 / 15
+_search_lock, _search_next = threading.Lock(), 0.0
+
+
+def wait_turn():
+    global _search_next
+    with _search_lock:
+        at = max(time.monotonic(), _search_next)
+        _search_next = at + SEARCH_GAP
+    time.sleep(max(0, at - time.monotonic()))
+
+
 def blog_total(keyword):
+    """블로그 글 수. 정확한 숫자 또는 "200+"(200개 이상, 정확한 수는 모름)를 돌려줍니다."""
+    wait_turn()
     q = urllib.parse.quote(keyword)
-    return http_json(f"{OPEN_API['blog']}?query={q}&display=1", open_api_headers()).get("total", 0)
+    return docs_value(http_json(f"{OPEN_API['blog']}?query={q}&display=1", open_api_headers()).get("total", 0))
+
+
+def docs_cache_seconds(seconds):
+    """규칙이 바뀌는 시각을 넘겨서까지 옛 답을 기억하지 않게 합니다."""
+    left = DOCS_CAP_FROM - time.time()
+    return int(min(seconds, left)) if left > 0 else seconds
+
+
+def docs_ratio(docs, volume):
+    """글 수 ÷ 검색량. 글 수를 정확히 모르면("200+") 계산하지 않습니다."""
+    return round(docs / volume, 1) if isinstance(docs, int) and volume else None
 
 
 def monthly_trend(keyword):
@@ -237,7 +279,7 @@ def friendly(e):
     return {400: "이 키워드는 받지 않아요 (특수문자 <, > 등이 들어 있으면 그래요)",
             401: "열쇠가 틀렸어요 — 🔑 열쇠 넣기에서 다시 저장해 주세요",
             403: "열쇠가 틀렸거나 CUSTOMER_ID가 달라요 — 🔑 열쇠 넣기에서 다시 저장해 주세요",
-            429: "오늘 쓸 수 있는 횟수를 다 썼어요 — 내일 다시 해 주세요"}.get(code, f"잠시 연결이 안 돼요 ({e})")
+            429: "네이버에 물어볼 수 있는 횟수를 넘었어요 — 잠시 뒤에도 안 되면 내일 다시 해 주세요"}.get(code, f"잠시 연결이 안 돼요 ({e})")
 
 
 _docs_cache = {}  # 키워드별 블로그 글 수를 6시간 기억 (HUB 무료 한도 아끼기)
@@ -249,7 +291,7 @@ def blog_totals(words, limit=40):
     out, todo = {}, []
     for w in words:
         hit = _docs_cache.get(w)
-        if hit and time.time() - hit[0] < 6 * 3600:
+        if hit and time.time() - hit[0] < 6 * 3600 and not hit[0] < DOCS_CAP_FROM <= time.time():
             out[w] = hit[1]
         else:
             todo.append(w)
@@ -333,13 +375,22 @@ SUGGEST = {
 }
 
 
+# 첫 주소가 안 되면 이어서 써 보는 주소
+SUGGEST_BACKUP = {"bing": ["https://www.bing.com/osjson.aspx?query={q}"]}
+
+
 def fetch_suggest(source, keyword):
     url, parse = SUGGEST[source]
-    req = urllib.request.Request(url.format(q=urllib.parse.quote(keyword)), headers={"User-Agent": UA})
-    try:
-        with urllib.request.urlopen(req, timeout=5) as r:
-            words = parse(json.loads(r.read().decode("utf-8", "replace")))
-    except Exception:
+    words = None
+    for u in [url, *SUGGEST_BACKUP.get(source, [])]:
+        req = urllib.request.Request(u.format(q=urllib.parse.quote(keyword)), headers={"User-Agent": UA})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                words = parse(json.loads(r.read().decode("utf-8-sig", "replace")))
+            break
+        except Exception as e:
+            print(f"[suggest] {source} 실패: {type(e).__name__} {e}", flush=True)  # Vercel 로그에서 원인 확인용
+    if words is None:
         return source, None
     seen, out = set(), []
     for w in words:  # 입력한 키워드 자체와 중복은 뺍니다
@@ -461,6 +512,7 @@ AI_SYSTEM = """당신은 한국 블로그 콘텐츠 전략가입니다. 사용�
 - clusters는 연관·자동완성 키워드를 2~4개 주제로 묶고, keywords에는 [데이터]에 있는 키워드만 넣으세요.
 - 키워드끼리 경쟁을 비교할 때는 "발행량_나누기_월검색량"(블로그 글 수 ÷ 월 검색량)을 쓰세요. 낮을수록 검색에 비해 글이 적어 상대적으로 덜 붐빕니다.
 - 블로그 글 수가 없는(null 이거나 목록에 없는) 키워드는 경쟁이 적다/많다고 말하지 마세요. 그런 키워드를 추천할 때는 "글 수 확인 필요"라고 적으세요.
+- 블로그 글 수가 "200+"이면 "200개 이상"이라는 뜻이고 정확한 수는 모릅니다. 그런 키워드끼리는 누가 덜 붐비는지 비교하지 말고, 검색량·광고경쟁·시즌으로 판단하세요. 글 수가 200보다 작은 키워드만 글이 적다고 말할 수 있습니다.
 - 메인 키워드보다 "발행량_나누기_월검색량"이 더 높은 키워드를 '덜 붐비는 대안'으로 추천하지 마세요.
 - topics는 3~5개 블로그 글 주제, target_keyword는 [데이터]에 있는 키워드 중에서 고르세요.
 - outline은 topics 중 가장 좋은 하나의 글 구성안입니다.
@@ -490,6 +542,10 @@ GEMINI_MODEL = "gemini-3.8-flash"   # 무료 사용량이 있는 모델 (ai.goog
 # GEMINI_MODEL이 붐비거나(503) 무료 한도를 다 썼거나(429) 답이 늦을 때 차례로 대신 쓰는 모델.
 # 무료 한도는 모델마다 따로라서, 한 모델 한도를 다 써도 다른 모델은 쓸 수 있어요.
 GEMINI_FALLBACKS = ["gemini-2.5-flash", "gemini-flash-lite-latest"]
+# 모델별 생각 깊이. 3.8 Flash의 기본값(medium)은 느려서 가장 빠른 low로 씁니다.
+GEMINI_THINKING = {"gemini-3.8-flash": "low"}
+GEMINI_HEDGE = 12     # 이 시간(초) 안에 답이 없으면 기다리면서 다음 모델에도 동시에 물어봅니다
+GEMINI_TIMEOUT = 100  # 한 모델의 답을 기다리는 가장 긴 시간(초)
 
 
 def gemini_friendly(e):
@@ -548,33 +604,48 @@ def fallback_note(skipped):
 
 
 def ask_gemini(system, data, schema):
-    body = {
-        "systemInstruction": {"parts": [{"text": system}]},
-        "contents": [{"role": "user", "parts": [{"text": "[데이터]\n" + json.dumps(data, ensure_ascii=False)}]}],
-        "generationConfig": {"responseMimeType": "application/json", "responseSchema": gemini_schema(schema)},
-    }
-    # 모델을 차례로 써 봅니다. 붐빔(503)은 5초 쉬고 한 번 더, 한도 초과(429)·응답 늦음·서버 오류는 바로 다음 모델로.
+    def body_for(model):
+        config = {"responseMimeType": "application/json", "responseSchema": gemini_schema(schema)}
+        if model in GEMINI_THINKING:
+            config["thinkingConfig"] = {"thinkingLevel": GEMINI_THINKING[model]}
+        return {"systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": "[데이터]\n" + json.dumps(data, ensure_ascii=False)}]}],
+                "generationConfig": config}
+
+    # 첫 모델에 물어보고, 늦어지면(GEMINI_HEDGE초) 다음 모델에도 동시에 물어봐서 먼저 온 답을 씁니다.
+    # 한도 초과(429)·붐빔(503)·서버 오류는 기다리지 않고 바로 다음 모델로 넘어갑니다.
     # 열쇠가 틀린 것처럼 모델을 바꿔도 안 되는 오류는 바로 알려 줍니다.
-    models, skipped, res = [GEMINI_MODEL] + GEMINI_FALLBACKS, [], None
+    models, answers = [GEMINI_MODEL] + GEMINI_FALLBACKS, queue.Queue()
     REASON = {429: "무료 한도 초과", 503: "붐빔", 500: "서버 오류", 504: "응답 늦음"}
-    for i, model in enumerate(models):
-        for attempt in range(2):
-            try:
-                res = http_json(f"{GEMINI_BASE}/models/{model}:generateContent",
-                                {"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"}, body,
-                                timeout=120 if i == len(models) - 1 else 75)  # AI 답은 오래 걸릴 수 있어요
-                break
-            except Exception as e:
-                code = getattr(e, "code", None)
-                if code == 503 and attempt == 0:
-                    time.sleep(5)
-                    continue
-                if code in REASON or "timed out" in str(e):
-                    skipped.append((model, REASON.get(code, "응답 늦음")))
-                    break
-                raise AIError(gemini_friendly(e))
-        if res is not None:
+
+    def ask(model):
+        try:
+            answers.put((model, http_json(f"{GEMINI_BASE}/models/{model}:generateContent",
+                                          {"x-goog-api-key": GEMINI_KEY, "Content-Type": "application/json"},
+                                          body_for(model), timeout=GEMINI_TIMEOUT), None))
+        except Exception as e:
+            answers.put((model, None, e))
+
+    waiting, todo, failed, res, model = [], list(models), {}, None, None
+    while res is None and (waiting or todo):
+        if todo:
+            waiting.append(todo.pop(0))
+            threading.Thread(target=ask, args=(waiting[-1],), daemon=True).start()
+        try:
+            model, res, err = answers.get(timeout=GEMINI_HEDGE if todo else GEMINI_TIMEOUT + 5)
+        except queue.Empty:
+            if todo:
+                continue  # 아직 답이 없음 → 다음 모델도 함께 물어보기
             break
+        waiting.remove(model)
+        if err is not None:
+            code = getattr(err, "code", None)
+            if code not in REASON and "timed out" not in str(err):
+                raise AIError(gemini_friendly(err))
+            failed[model] = REASON.get(code, "응답 늦음")
+    # 답한 모델보다 먼저 물어봤는데 답을 못 준 모델들 (화면의 '대체 모델' 설명에 씀)
+    before = models if res is None else models[:models.index(model)]
+    skipped = [(m, failed.get(m, "응답 늦음")) for m in before]
     skipped_text = " · ".join(f"{m} {r}" for m, r in skipped)
     if res is None:
         if all(r == "무료 한도 초과" for _, r in skipped):
@@ -731,7 +802,7 @@ def check_expand(x, data):
     issues = []
     for p in x["picks"]:
         p["unverified"] = unknown_numbers(p["evidence"], nums) + unknown_numbers(p["why"], nums)
-        p["no_docs_claim"] = [] if docs.get(kw_norm(p["keyword"])) is not None else compete_claims(p["evidence"], p["why"])
+        p["no_docs_claim"] = [] if isinstance(docs.get(kw_norm(p["keyword"])), int) else compete_claims(p["evidence"], p["why"])
         issues.extend({"where": f"추천 {p['rank']}위 · {p['keyword']}", "type": "글 수 모르는데 경쟁 판단", "value": c} for c in p["no_docs_claim"])
         issues.extend({"where": f"추천 {p['rank']}위 · {p['keyword']}", "type": "숫자", "value": b} for b in p["unverified"])
         p["keyword_ok"] = kw_norm(p["keyword"]) in words
@@ -769,20 +840,22 @@ def ai_insight(keyword, provider=""):
         return 200, {**hit[1], "cached": True}
 
     # 1) KEYWAVE가 가진 실제 데이터 모으기
-    a = analyze(keyword)
-    sites = suggest_all(keyword)
+    with ThreadPoolExecutor(1) as pool:  # 두 가지를 동시에 가져와서 기다리는 시간을 줄임
+        sites_job = pool.submit(suggest_all, keyword)
+        a = analyze(keyword)
+        sites = sites_job.result()
     vol = lambda x: (x["pc"] if isinstance(x["pc"], int) else 0) + (x["mobile"] if isinstance(x["mobile"], int) else 0)
     top_rel = [x["keyword"] for x in sorted(a["related"], key=vol, reverse=True)]  # 보여 주는 연관 키워드 20개 모두
     docs = blog_totals(top_rel) if OPEN_API else {}
     rel_docs = [{"키워드": k, "블로그누적발행량": docs.get(k),
-                 "발행량_나누기_월검색량": round(docs[k] / vol(r), 1) if docs.get(k) is not None and vol(r) else None}
+                 "발행량_나누기_월검색량": docs_ratio(docs.get(k), vol(r))}
                 for k in top_rel for r in a["related"] if r["keyword"] == k]
     data = {
         "키워드": keyword,
         "월간검색량_PC": a["pc"], "월간검색량_모바일": a["mobile"],
         "블로그_누적발행량": a["docs"], "광고경쟁": a["comp"],
-        "메인_발행량_나누기_월검색량": (round(a["docs"] / ((a["pc"] if isinstance(a["pc"], int) else 0) + (a["mobile"] if isinstance(a["mobile"], int) else 0)), 1)
-                                 if a["docs"] is not None and isinstance(a["pc"], int) and isinstance(a["mobile"], int) and (a["pc"] + a["mobile"]) else None),
+        "메인_발행량_나누기_월검색량": (docs_ratio(a["docs"], a["pc"] + a["mobile"])
+                                 if isinstance(a["pc"], int) and isinstance(a["mobile"], int) else None),
         "최근12개월_데이터랩상대지수": a["trend"],
         # 검색광고 연관 키워드 중 메인 키워드가 들어간 것만, 검색량 순 위 20개
         "연관키워드_검색광고_키워드포함_검색량순20": a["related"],
@@ -798,7 +871,7 @@ def ai_insight(keyword, provider=""):
     except AIError as e:
         return 200, {"error_note": f"AI 인사이트: {e}"}
     allowed = [keyword] + [r["keyword"] for r in a["related"]] + [w for v in sites.values() if v for w in v]
-    known_docs = ([keyword] if a["docs"] is not None else []) + [k for k, n in docs.items() if n is not None]
+    known_docs = ([keyword] if isinstance(a["docs"], int) else []) + [k for k, n in docs.items() if isinstance(n, int)]
     check = check_insight(result, data, allowed, known_docs)
     out = {"keyword": keyword, "provider": provider, "insight": result, "check": check, "model": model, "usage": usage}
     _ai_cache[(provider, keyword)] = (time.time(), out)
@@ -831,6 +904,7 @@ EXPAND_SYSTEM = """당신은 한국 블로그 키워드 전략가입니다. [데
 - [데이터]에 없는 키워드나 숫자를 만들지 마세요. evidence에는 [데이터]의 값(월검색량, 블로그글, 글나누기검색량)을 그대로 적으세요.
 - "글나누기검색량"(블로그 누적 글 수 ÷ 월 검색량)이 낮을수록 검색에 비해 글이 적어 덜 붐빕니다. 경쟁 비교는 이 값으로 하세요.
 - 블로그글이 null인 키워드는 경쟁을 판단하지 말고, 고를 경우 evidence에 "글 수 확인 필요"라고 적으세요.
+- 블로그글이 "200+"이면 "200개 이상"이라는 뜻이고 정확한 수는 모릅니다. 그런 키워드끼리는 경쟁을 비교하지 말고, 블로그글이 200보다 작은 키워드를 먼저 살펴보세요.
 - "광고경쟁"은 광고 입찰 경쟁이지 블로그 상위 노출 난이도가 아닙니다.
 - 시드 키워드와 주제가 동떨어진 키워드(예: 시드가 '차박'인데 '추석')는 picks에 넣지 말고, 필요하면 avoid에 적으세요.
 - groups: 키워드를 검색 의도별로 3~6개 묶음. picks: 가장 좋은 5~8개를 rank 1부터. avoid: 피할 키워드 0~5개.
@@ -855,7 +929,7 @@ def ai_expand(body):
     except AIError as e:
         return 200, {"error_note": f"AI 추천: {e}"}
     seeds = [str(x)[:50] for x in body.get("seeds", [])][:5]
-    num = lambda v: v if isinstance(v, (int, float)) else None
+    num = lambda v: v if isinstance(v, (int, float)) or v == f"{DOCS_CAP}+" else None
     src = [r for r in body.get("rows", [])[:80] if isinstance(r, dict) and str(r.get("keyword", "")).strip()]
     # 화면은 블로그 글 수를 위쪽 일부만 불러와서, AI에게 보내기 전에 빈 칸을 모두 채웁니다.
     # (글 수를 모르면 AI가 경쟁을 짐작해 버려서 — 실제로 '경쟁이 적다'던 키워드가 가장 붐볐어요)
@@ -869,7 +943,7 @@ def ai_expand(body):
         rows.append({"키워드": str(r["keyword"])[:60],
                      "월검색량": tot if isinstance(pc, int) or isinstance(mo, int) else None,
                      "광고경쟁": r.get("comp"), "블로그글": docs,
-                     "글나누기검색량": round(docs / tot, 1) if docs is not None and tot else None})
+                     "글나누기검색량": docs_ratio(docs, tot)})
     if not rows:
         return 400, {"error": "AI에게 보낼 키워드가 없어요. 먼저 키워드 확장을 해 주세요"}
     key = (provider, tuple(seeds), json.dumps(rows, ensure_ascii=False, sort_keys=True))
@@ -910,11 +984,13 @@ class Handler(SimpleHTTPRequestHandler):
         if self.guard():
             super().do_HEAD()
 
-    def send_json(self, status, body):
+    def send_json(self, status, body, cache=0):
         data = json.dumps(body, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if cache:  # Vercel이 같은 질문의 답을 이만큼(초) 기억했다가 대신 답함 → 네이버 하루 5,000번 한도를 아낌
+            self.send_header("Cache-Control", f"public, max-age=0, s-maxage={cache}")
         self.end_headers()
         self.wfile.write(data)
 
@@ -963,14 +1039,16 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(400, {"error": "키워드를 입력하세요"})
             try:
                 prov = urllib.parse.parse_qs(url.query).get("provider", [""])[0]
-                return self.send_json(*ai_insight(q, prov))
+                status, body = ai_insight(q, prov)
+                return self.send_json(status, body, cache=0 if "insight" not in body else docs_cache_seconds(3600))
             except Exception as e:
                 return self.send_json(502, {"error": f"AI 인사이트 오류: {e}"})
         if url.path == "/api/docs":
             if not OPEN_API:
                 return self.send_json(200, {"error_note": "블로그 글 수는 NAVER API HUB 열쇠가 있어야 나와요", "docs": {}})
             q = urllib.parse.parse_qs(url.query).get("q", [""])[0]
-            return self.send_json(200, {"docs": blog_totals(q.split("\n"))})
+            docs = blog_totals(q.split("\n"))
+            return self.send_json(200, {"docs": docs}, cache=0 if None in docs.values() else docs_cache_seconds(6 * 3600))
         if url.path == "/api/trend":
             try:
                 return self.send_json(*trend_detail(urllib.parse.parse_qs(url.query)))
@@ -992,12 +1070,8 @@ class Handler(SimpleHTTPRequestHandler):
                 status, body = 200, api(q)
         except Exception as e:  # API 오류를 화면에 그대로 보여줍니다
             status, body = 502, {"error": f"네이버 API 오류: {e}"}
-        data = json.dumps(body, ensure_ascii=False).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        ok = status == 200 and api is analyze and body["docs"] is not None and not body["errors"]
+        self.send_json(status, body, cache=docs_cache_seconds(3600) if ok else 0)
 
 
 if __name__ == "__main__":

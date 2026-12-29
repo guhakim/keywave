@@ -364,40 +364,25 @@ def analyze(keyword):
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130 Safari/537.36"
 
 # 각 사이트가 검색창 자동완성에 쓰는 공개 주소. 줌·카카오·페이스북 등은 공개 주소가 없어 링크만 제공합니다.
+# 빙은 인터넷 서버(Vercel)에서 물으면 빈 답(204)만 줘서 2026-12-29에 링크로 바꿨습니다.
 SUGGEST = {
     "google": ("https://suggestqueries.google.com/complete/search?client=firefox&hl=ko&q={q}", lambda d: d[1]),
     "naver": ("https://ac.search.naver.com/nx/ac?q={q}&st=100&r_format=json&r_enc=UTF-8&q_enc=UTF-8", lambda d: [x[0] for x in d["items"][0]]),
     "daum": ("https://suggest.search.daum.net/sushi/opensearch/pc?q={q}", lambda d: d[1]),
-    "bing": ("https://api.bing.com/osjson.aspx?query={q}&mkt=ko-KR&setlang=ko", lambda d: d[1]),
     "yahoo": ("https://search.yahoo.com/sugg/gossip/gossip-us-ura/?output=sugg&command={q}", lambda d: [x["key"] for x in d["gossip"]["results"]]),
     "etc": ("https://duckduckgo.com/ac/?q={q}&type=list", lambda d: d[1]),
     "youtube": ("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=ko&q={q}", lambda d: d[1]),
 }
 
 
-# 첫 주소가 안 되면 이어서 써 보는 주소
-SUGGEST_ERRORS = {}  # 사이트별 마지막 실패 이유 (오류 종류와 번호만)
-SUGGEST_BACKUP = {"bing": ["https://www.bing.com/osjson.aspx?query={q}&mkt=ko-KR&setlang=ko"]}
-
-
 def fetch_suggest(source, keyword):
     url, parse = SUGGEST[source]
-    words = None
-    for u in [url, *SUGGEST_BACKUP.get(source, [])]:
-        req = urllib.request.Request(u.format(q=urllib.parse.quote(keyword)), headers={"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9", "Accept": "application/json, */*"})
-        try:
-            with urllib.request.urlopen(req, timeout=5) as r:
-                text = r.read().decode("utf-8-sig", "replace")
-            try:
-                words = parse(json.loads(text))
-            except ValueError:
-                raise ValueError(f"{r.status} {r.headers.get('Content-Type')} {len(text)} {ascii(text[:100])}")
-            break
-        except Exception as e:
-            # 실패 이유를 남겨 둡니다 (/api/suggest 응답의 X-Suggest-Error 와 Vercel 로그에서 확인)
-            SUGGEST_ERRORS[source] = (str(e) if type(e) is ValueError else f"{type(e).__name__} {getattr(e, 'code', '')}".strip())
-            print(f"[suggest] {source} 실패: {type(e).__name__} {e}", flush=True)
-    if words is None:
+    req = urllib.request.Request(url.format(q=urllib.parse.quote(keyword)), headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            words = parse(json.loads(r.read().decode("utf-8", "replace")))
+    except Exception as e:
+        print(f"[suggest] {source} 실패: {type(e).__name__} {e}", flush=True)  # Vercel 로그에서 원인 확인용
         return source, None
     seen, out = set(), []
     for w in words:  # 입력한 키워드 자체와 중복은 뺍니다
@@ -445,7 +430,7 @@ def trending(_=None):
 def expand(q):
     """키워드 확장: 시드 키워드(줄바꿈/쉼표로 최대 5개)의 연관 키워드를 전부 모읍니다.
     - 검색광고 연관 키워드(검색량 포함, 열쇠 필요)
-    - 7개 사이트 자동완성 키워드(검색량 없음)
+    - 6개 사이트 자동완성 키워드(검색량 없음)
     같은 키워드(띄어쓰기·대소문자 무시)는 하나로 합치고, 어디서 나왔는지(sources)를 남깁니다."""
     seeds = [x.strip() for x in q.replace(",", "\n").splitlines() if x.strip()][:5]
     items, errors = {}, []
@@ -996,9 +981,6 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
-        for k, v in getattr(self, "extra_headers", {}).items():
-            self.send_header(k, v)
-        self.extra_headers = {}
         if cache:  # Vercel이 같은 질문의 답을 이만큼(초) 기억했다가 대신 답함 → 네이버 하루 5,000번 한도를 아낌
             self.send_header("Cache-Control", f"public, max-age=0, s-maxage={cache}")
         self.end_headers()
@@ -1081,9 +1063,6 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:  # API 오류를 화면에 그대로 보여줍니다
             status, body = 502, {"error": f"네이버 API 오류: {e}"}
         ok = status == 200 and api is analyze and body["docs"] is not None and not body["errors"]
-        if api is suggest_all and status == 200:
-            failed = [k for k, v in body.items() if v is None]
-            self.extra_headers = {"X-Suggest-Error": "; ".join(f"{k}: {SUGGEST_ERRORS.get(k, '?')}" for k in failed)} if failed else {}
         self.send_json(status, body, cache=docs_cache_seconds(3600) if ok else 0)
 
 

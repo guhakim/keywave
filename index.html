@@ -297,15 +297,16 @@ footer{border-top:1px solid var(--line);padding:50px 0 30px;color:var(--muted);f
 
 <header class="hero"><div class="wrap">
   <h1>AI 시대의 검색 마케팅을 위한<br><b>믿을 수 있는 키워드 분석 툴</b></h1>
-  <p><strong>AI 추천</strong>을 실제 <strong>네이버 데이터</strong>와 자동으로 대조해,<br>숫자로 확인된 <strong>키워드</strong>와 <strong>콘텐츠 주제</strong>만 골라보세요.</p>
+  <p><strong>네이버·구글·다음·유튜브·야후·DuckDuckGo</strong> 6곳의 자동완성과 <strong>구글 트렌드(한국)</strong> 급상승을 모으고,<br><strong>월간 검색량·광고 경쟁·12개월 추이</strong>는 <strong>네이버 기준</strong>으로 대조해 숫자로 확인된 <strong>키워드</strong>와 <strong>콘텐츠 주제</strong>만 골라보세요.</p>
   <form class="search" onsubmit="analyze(event)">
     <select id="engine" aria-label="검색 사이트">
       <option value="검색1">NAVER</option>
       <option value="검색0">GOOGLE</option>
       <option value="검색2">DAUM</option>
-      <option value="검색3">ZUM</option>
-      <option value="검색4">BING</option>
+      <option value="검색3">ZUM (링크만)</option>
+      <option value="검색4">BING (링크만)</option>
       <option value="검색5">YAHOO</option>
+      <option value="검색6">DuckDuckGo</option>
       <option value="SNS4">YOUTUBE</option>
     </select>
     <input id="kw" placeholder="분석할 키워드를 입력하세요" autocomplete="off">
@@ -320,7 +321,7 @@ footer{border-top:1px solid var(--line);padding:50px 0 30px;color:var(--muted);f
 <div class="wrap"><div id="result"></div></div>
 
 <section id="expand"><div class="wrap">
-  <div class="sec-title"><h2>키워드 확장 🔎</h2><p>시드 키워드를 넣으면 네이버 검색광고 연관 키워드와 6개 사이트 자동완성 키워드를 모두 모아요.</p></div>
+  <div class="sec-title"><h2>키워드 확장 🔎</h2><p>시드 키워드를 넣으면 네이버 검색광고 연관 키워드와 6개 사이트(네이버·구글·다음·유튜브·야후·DuckDuckGo) 자동완성 키워드를 모두 모아요. 줌·빙 등 미지원 사이트는 링크만 제공하고, 월간 검색량·광고 경쟁·12개월 추이는 네이버 기준이에요.</p></div>
   <form class="ex-form" id="exForm" autocomplete="off">
     <label><b>시드 키워드</b> 한 줄에 하나씩, 최대 5개
       <textarea id="exSeeds" placeholder="다이어트&#10;다이어트 식단&#10;직장인 다이어트"></textarea></label>
@@ -1014,7 +1015,7 @@ async function loadSites(k){
 }
 
 // 사이트별 글자색 (드롭다운)
-const ENGINE_COLOR={"검색1":"#03c75a","검색0":"#4285f4","검색2":"#ff5a4a","검색3":"#3b82f6","검색4":"#0ea5e9","검색5":"#7b2cbf","SNS4":"#ff0000"};
+const ENGINE_COLOR={"검색1":"#03c75a","검색0":"#4285f4","검색2":"#ff5a4a","검색3":"#3b82f6","검색4":"#0ea5e9","검색5":"#7b2cbf","검색6":"#de5833","SNS4":"#ff0000"};
 // 드롭다운을 바꾸면: 이미 결과가 있으면 그 사이트 결과로 바로 전환, 키워드만 있으면 바로 분석
 engine.onchange=()=>{
   engine.style.color=ENGINE_COLOR[engine.value];
@@ -1066,7 +1067,7 @@ const stepData=[
     ["급상승 검색어 관련 뉴스 (네이버 뉴스)",()=>flashTo(document.querySelector("#rank .rank-row:not(.head)"))],
     ["검색어를 누르면 바로 분석",()=>document.querySelector("#rank [data-w]")?.click()]], "trend"],
   ["확장 단계","하나의 키워드를 여러 키워드로 넓힙니다.",[
-    ["사이트별 연관 키워드 (네이버·구글·다음·야후·유튜브)",()=>analyzeThen(".sgrid")],
+    ["사이트별 연관 키워드 (네이버·구글·다음·유튜브·야후·DuckDuckGo · 줌·빙은 링크만)",()=>analyzeThen(".sgrid")],
     ["키워드 확장 (포함/제외 필터 · CSV)",async()=>{exSeeds.value=exWord(); flashTo(document.getElementById("exForm")); await runExpand();}],
     ["#태그로 한 번에 복사",()=>analyzeThen(".tagbar")]], "sites"],
   ["선별 단계","쓸 만한 키워드를 골라냅니다. (네이버 검색광고 키 필요)",[

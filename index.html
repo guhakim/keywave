@@ -720,7 +720,7 @@ function renderExpand(){
   if(missedInc||cutOn.inc) cuts.push(`포함할 단어 조건에서 빠짐 <b>${fmt(missedInc)}개</b>`);
   if(excluded||cutOn.exc) cuts.push(`제외할 단어로 뺌 <b>${fmt(excluded)}개</b>`);
   if(missedVol||cutOn.vol) cuts.push(`검색량 조건으로 뺌 <b>${fmt(missedVol)}개</b>`);
-  const novolNote=novol?` · 검색량 없음 ${fmt(novol)}개 포함`:"";
+  const novolNote=novol?` · 자동완성만 · 검색량 미확인 ${fmt(novol)}개 포함`:"";
   const countLine=cuts.length?`확장 결과 <b>${fmt(rows.length)}개</b>${novolNote} · ${cuts.join(" · ")} · 전체 <b>${fmt(total)}개</b>`:`확장 결과 <b>${fmt(rows.length)}개</b> (전체)${novolNote}`;
   const cols=[["keyword","키워드"],["sources","출처"],["pc","PC"],["mobile","모바일"],["total","합계"],["comp","광고 경쟁"],["docs","블로그 글"],["ratio","글÷검색량"],["ctr","광고 클릭률 PC/모바일"]];
   exOut.innerHTML=`
@@ -728,11 +728,11 @@ function renderExpand(){
     <div class="ex-bar"><span>${countLine} (시드: ${exData.seeds.map(esc).join(", ")})</span>
       <span><button id="exCopy">키워드 전체 복사</button> <button id="exCsv">CSV 다운로드</button></span></div>
     <div class="ex-wrap"><table class="ex"><thead><tr>${cols.map(([k,l])=>`<th data-k="${k}">${l}${exSort.key===k?(exSort.dir<0?" ▼":" ▲"):""}</th>`).join("")}</tr></thead>
-    <tbody>${rows.slice(0,SHOW).map(x=>`<tr${x.pc==null?` class="novol"`:''}><td class="kwc" data-w="${esc(x.keyword)}">${esc(x.keyword)}${x.pc==null?`<span class="novol-badge">검색량 없음</span>`:""}</td><td class="src">${x.sources.map(s=>SRC_NAME[s]||s).join(", ")}</td>
+    <tbody>${rows.slice(0,SHOW).map(x=>`<tr${x.pc==null?` class="novol"`:''}><td class="kwc" data-w="${esc(x.keyword)}">${esc(x.keyword)}${x.pc==null?`<span class="novol-badge">자동완성만 · 검색량 미확인</span>`:""}</td><td class="src">${x.sources.map(s=>SRC_NAME[s]||s).join(", ")}</td>
       <td>${x.pc==null?"-":fmt(x.pc)}</td><td>${x.mobile==null?"-":fmt(x.mobile)}</td><td>${x.total==null?"-":fmt(x.total)+(exact(x.pc,x.mobile)?"":"+")}</td><td>${x.comp?esc(x.comp):"-"}</td><td>${docsCell(x)}</td><td>${ratioCell(x)}</td><td>${x.ctr?`${x.ctr.pc??"-"}% / ${x.ctr.mobile??"-"}%`:"-"}</td></tr>`).join("")}</tbody></table></div>
     ${rows.length>SHOW?`<p class="ex-bar"><span>화면에는 ${SHOW}개까지만 보여요. 나머지 ${fmt(rows.length-SHOW)}개도 <b>키워드 전체 복사</b>와 <b>CSV 다운로드</b>에는 모두 들어가요.</span></p>`:""}
     <p class="ex-bar"><span><b>블로그 글</b>은 표 <b>위쪽 ${DOCS_AUTO}개</b>만 자동으로 불러와요 (무료 한도 아끼기). 정렬·필터를 바꾸면 새로 위에 온 키워드도 불러와요. <b>글÷검색량</b>이 낮을수록 검색에 비해 글이 적어요.${rows.some(x=>exDocs[x.keyword]==="200+")?` <b>200+</b>는 200개 이상이라는 뜻이에요. ${DOCS_CAP_TIP}. 그래서 글÷검색량도 비워 둬요.`:""}</span></p>
-    <p class="ex-bar"><span><span class="novol-badge">검색량 없음</span> 배지가 붙은 줄은 사이트 자동완성에만 나온 키워드라 검색량이 없어요(PC·모바일·합계는 "-"). 합계 뒤 "+"는 "&lt;10"이 섞여 있어 실제보다 조금 많을 수 있다는 뜻이에요.</span></p>`;
+    <p class="ex-bar"><span><span class="novol-badge">자동완성만 · 검색량 미확인</span> 배지가 붙은 줄은 사이트 자동완성에만 나온 키워드라 검색량 수치를 확인하지 못했어요(PC·모바일·합계는 "-"). 합계 뒤 "+"는 "&lt;10"이 섞여 있어 실제보다 조금 많을 수 있다는 뜻이에요.</span></p>`;
   fetchDocsFor(rows.slice(0,DOCS_AUTO));
   exOut.querySelectorAll("th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k; if(k==="sources")return; exSort={key:k,dir:exSort.key===k?-exSort.dir:(EX_FIRST_DIR[k]??-1)}; renderExpand()});
   exOut.querySelectorAll("[data-w]").forEach(td=>td.onclick=()=>{kw.value=td.dataset.w;analyze()});

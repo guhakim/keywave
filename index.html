@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KEYWAVE 키워드 분석</title>
+<meta name="description" content="네이버 월간 검색량·광고 경쟁·12개월 검색 추이와 사이트별 연관 키워드를 실제 데이터로 한 번에 확인하는 키워드 분석 도구">
+<meta property="og:type" content="website">
+<meta property="og:title" content="KEYWAVE 키워드 분석">
+<meta property="og:description" content="네이버 실제 데이터로 확인하는 키워드 분석 도구">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g'%3E%3Cstop stop-color='%2322d3a6'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='16' cy='16' r='16' fill='url(%23g)'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">
 <style>
@@ -33,7 +38,7 @@ nav .right{margin-left:auto;font-size:15px}
 .hero::before,.hero::after{content:"";position:absolute;border:1px solid #1f2430;border-radius:50%}
 .hero::before{width:560px;height:560px;left:-180px;top:120px}
 .hero::after{width:380px;height:380px;left:-90px;top:210px}
-.hero h1{font-size:clamp(30px,5vw,50px);line-height:1.3;font-weight:700}
+.hero h1{word-break:keep-all;font-size:clamp(22px,6.6vw,50px);line-height:1.3;font-weight:700}
 .hero h1 b{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:800}
 .hero p{color:var(--muted);margin-top:20px;font-size:16px}
 .hero p strong{color:#fff}
@@ -412,6 +417,9 @@ const fmt=n=>typeof n==="number"?n.toLocaleString("ko-KR"):String(n);
 const num=v=>typeof v==="number"?v:0;          // "<10" 같은 값은 계산에서 0으로
 const exact=(...v)=>v.every(x=>typeof x==="number"); // 모두 정확한 숫자인지
 
+// 2027-01-25 16시부터 네이버는 글 수를 200까지만 알려줘요. 서버가 그런 값을 "200+"로 보냅니다
+const DOCS_CAP_TIP="네이버가 글 수를 200개까지만 알려줘서, 그보다 많으면 정확한 수를 알 수 없어요";
+
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 let analyzeSeq=0; // 연달아 검색할 때 늦게 도착한 예전 결과가 화면을 덮지 않도록 번호를 붙입니다
@@ -438,15 +446,15 @@ async function analyze(e){
   const show=v=>v==null?need:fmt(v);
   // 검색량이 둘 다 정확한 숫자일 때만 합계·비율·추정치를 계산합니다
   const total=exact(d.pc,d.mobile)?d.pc+d.mobile:null;
-  const ratio=total&&d.docs!=null?(d.docs/total).toFixed(2):null;
+  const ratio=total&&typeof d.docs==="number"?(d.docs/total).toFixed(2):null;
   const last=d.trend.at(-1)?.ratio||1, max=Math.max(...d.trend.map(t=>t.ratio),1);
   const tag=d.mode==="live"?"NAVER 실제 데이터":"";
   result.innerHTML=`<h3>“${esc(d.keyword)}” 분석 결과 <small style="color:var(--muted);font-size:14px">${tag}</small></h3>
   <div class="stats">
     <div class="stat"><span>월간 검색량 (PC)</span><strong>${show(d.pc)}</strong></div>
     <div class="stat"><span>월간 검색량 (모바일)</span><strong>${show(d.mobile)}</strong></div>
-    <div class="stat"><span>블로그 누적 발행량</span><strong>${show(d.docs)}</strong></div>
-    <div class="stat"><span>광고 경쟁 / 문서 비율</span><strong>${d.comp==null?need:esc(d.comp)+(ratio?" · "+ratio:"")}</strong></div>
+    <div class="stat"><span>블로그 누적 발행량</span><strong${d.docs==="200+"?` title="${DOCS_CAP_TIP}"`:""}>${d.docs==="200+"?"200개 이상":show(d.docs)}</strong></div>
+    <div class="stat"><span>${ratio?"광고 경쟁 / 문서 비율":"광고 경쟁"}</span><strong>${d.comp==null?need:esc(d.comp)+(ratio?" · "+ratio:"")}</strong></div>
   </div>
   ${d.trend.length?`<div class="bars">${d.trend.map(t=>`<div style="height:${t.ratio/max*100}%" data-m="${+t.period.slice(5)}월" title="${t.period} ${total?`약 ${fmt(Math.round(total*t.ratio/last))}회 — 추정치: 최근 한 달 검색량(검색광고)을 데이터랩 비율로 환산한 값이라 실제와 다를 수 있어요`:`상대지수 ${t.ratio}`}"></div>`).join("")}</div>`:""}
   ${d.related_info&&!d.related.length?`<div class="related"><h4>연관 키워드</h4><p style="color:var(--muted);font-size:14px">${d.related_info.total?`네이버 검색광고 연관 키워드 ${fmt(d.related_info.total)}개 중 “${esc(d.keyword)}”이(가) 들어간 키워드가 없어요.`:`네이버 검색광고가 “${esc(d.keyword)}”의 연관 키워드를 주지 않았어요.`}</p></div>`:""}
@@ -693,7 +701,7 @@ function filteredExpand(){
     return true;
   }).map(x=>({...x,total:totalOf(x)}));
   // 비어 있는 값(검색량 없음/"-"/불러오기 전)은 정렬 방향과 상관없이 맨 아래로 갑니다
-  const val=(x,k)=>k==="keyword"?x.keyword:k==="comp"?(x.comp==null?null:(COMP_RANK[x.comp]||0)):k==="total"?(x.total??null):k==="ctr"?(x.ctr?avgCtr(x):null):k==="docs"?(typeof exDocs[x.keyword]==="number"?exDocs[x.keyword]:null):k==="ratio"?ratioOf(x):(x[k]==null?null:num(x[k]));
+  const val=(x,k)=>k==="keyword"?x.keyword:k==="comp"?(x.comp==null?null:(COMP_RANK[x.comp]||0)):k==="total"?(x.total??null):k==="ctr"?(x.ctr?avgCtr(x):null):k==="docs"?(typeof exDocs[x.keyword]==="number"?exDocs[x.keyword]:exDocs[x.keyword]==="200+"?200.5:null):k==="ratio"?ratioOf(x):(x[k]==null?null:num(x[k]));
   rows.sort((a,b)=>{
     const va=val(a,exSort.key), vb=val(b,exSort.key);
     if(va==null||vb==null) return va==null?(vb==null?0:1):-1; // 한쪽이라도 값이 없으면 방향과 상관없이 뒤로
@@ -723,7 +731,7 @@ function renderExpand(){
     <tbody>${rows.slice(0,SHOW).map(x=>`<tr${x.pc==null?` class="novol"`:''}><td class="kwc" data-w="${esc(x.keyword)}">${esc(x.keyword)}${x.pc==null?`<span class="novol-badge">검색량 없음</span>`:""}</td><td class="src">${x.sources.map(s=>SRC_NAME[s]||s).join(", ")}</td>
       <td>${x.pc==null?"-":fmt(x.pc)}</td><td>${x.mobile==null?"-":fmt(x.mobile)}</td><td>${x.total==null?"-":fmt(x.total)+(exact(x.pc,x.mobile)?"":"+")}</td><td>${x.comp?esc(x.comp):"-"}</td><td>${docsCell(x)}</td><td>${ratioCell(x)}</td><td>${x.ctr?`${x.ctr.pc??"-"}% / ${x.ctr.mobile??"-"}%`:"-"}</td></tr>`).join("")}</tbody></table></div>
     ${rows.length>SHOW?`<p class="ex-bar"><span>화면에는 ${SHOW}개까지만 보여요. 나머지 ${fmt(rows.length-SHOW)}개도 <b>키워드 전체 복사</b>와 <b>CSV 다운로드</b>에는 모두 들어가요.</span></p>`:""}
-    <p class="ex-bar"><span><b>블로그 글</b>은 표 <b>위쪽 ${DOCS_AUTO}개</b>만 자동으로 불러와요 (무료 한도 아끼기). 정렬·필터를 바꾸면 새로 위에 온 키워드도 불러와요. <b>글÷검색량</b>이 낮을수록 검색에 비해 글이 적어요.</span></p>
+    <p class="ex-bar"><span><b>블로그 글</b>은 표 <b>위쪽 ${DOCS_AUTO}개</b>만 자동으로 불러와요 (무료 한도 아끼기). 정렬·필터를 바꾸면 새로 위에 온 키워드도 불러와요. <b>글÷검색량</b>이 낮을수록 검색에 비해 글이 적어요.${rows.some(x=>exDocs[x.keyword]==="200+")?` <b>200+</b>는 200개 이상이라는 뜻이에요. ${DOCS_CAP_TIP}. 그래서 글÷검색량도 비워 둬요.`:""}</span></p>
     <p class="ex-bar"><span><span class="novol-badge">검색량 없음</span> 배지가 붙은 줄은 사이트 자동완성에만 나온 키워드라 검색량이 없어요(PC·모바일·합계는 "-"). 합계 뒤 "+"는 "&lt;10"이 섞여 있어 실제보다 조금 많을 수 있다는 뜻이에요.</span></p>`;
   fetchDocsFor(rows.slice(0,DOCS_AUTO));
   exOut.querySelectorAll("th[data-k]").forEach(th=>th.onclick=()=>{const k=th.dataset.k; if(k==="sources")return; exSort={key:k,dir:exSort.key===k?-exSort.dir:(EX_FIRST_DIR[k]??-1)}; renderExpand()});
@@ -755,7 +763,7 @@ async function setupExpandAI(){
 
 async function runExpandAI(){
   const {rows}=filteredExpand();
-  const send=rows.slice(0,80).map(x=>({keyword:x.keyword,pc:x.pc,mobile:x.mobile,comp:x.comp,docs:typeof exDocs[x.keyword]==="number"?exDocs[x.keyword]:null}));
+  const send=rows.slice(0,80).map(x=>({keyword:x.keyword,pc:x.pc,mobile:x.mobile,comp:x.comp,docs:typeof exDocs[x.keyword]==="number"||exDocs[x.keyword]==="200+"?exDocs[x.keyword]:null}));
   if(!send.length) return toast("보낼 키워드가 없어요");
   exAIGo.disabled=true; exAIGo.textContent="AI가 고르는 중… (보통 20~90초)";
   let d; try{ const r=await fetch("/api/ai_expand",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider:exAIProv.value,seeds:exData.seeds,rows:send})}); d=await r.json(); if(!r.ok) throw new Error(d.error); }
@@ -781,7 +789,7 @@ async function runExpandAI(){
 
 function docsCell(x){
   const d=exDocs[x.keyword];
-  return typeof d==="number"?fmt(d):exDocsPending.has(x.keyword)?"…":d===null?"오류":"-";
+  return typeof d==="number"?fmt(d):d==="200+"?`<span title="${DOCS_CAP_TIP}">200+</span>`:exDocsPending.has(x.keyword)?"…":d===null?"오류":"-";
 }
 function ratioCell(x){ const r=ratioOf(x); return r==null?"-":r.toFixed(1)+(exact(x.pc,x.mobile)?"":"~"); }
 // 화면 위쪽 키워드 중 아직 글 수를 모르는 것만 서버에 한 번에 물어봐요
@@ -802,7 +810,7 @@ exForm.onsubmit=e=>{e.preventDefault();runExpand()};
 const SERIES=["#3987e5","#d95926","#199e70","#c98500","#d55181"]; // 범주형 팔레트 다크 1~5 (dataviz 기준 팔레트)
 const AGES=[["1","0~12세"],["2","13~18세"],["3","19~24세"],["4","25~29세"],["5","30~34세"],["6","35~39세"],["7","40~44세"],["8","45~49세"],["9","50~54세"],["10","55~59세"],["11","60세 이상"]];
 const DAYS=["월","화","수","목","금","토","일"];
-const iso=d=>d.toISOString().slice(0,10);
+const iso=d=>new Date(d.getTime()+9*36e5).toISOString().slice(0,10); // 한국 시간 기준 날짜
 
 function trendPanelHTML(k){
   const end=new Date(Date.now()-864e5), start=new Date(end); start.setFullYear(end.getFullYear()-1);

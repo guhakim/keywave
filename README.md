@@ -207,7 +207,7 @@ keywave/
 | `GET /api/expand?q=` | 키워드 확장 |
 | `GET /api/trending` | 급상승 검색어 (구글 트렌드) |
 | `GET /api/trend` | 성별·연령·기기·요일 트렌드 (NAVER API HUB) |
-| `GET /api/docs?q=` | 키워드별 블로그 글 수 (NAVER API HUB) |
+| `GET /api/docs?q=` | 키워드별 블로그 글 수 (NAVER API HUB). 2027-01-25 16시부터 네이버가 200까지만 알려줘서, 그 이상은 `"200+"`로 보냅니다 |
 | `GET /api/ai?q=&provider=` | 🤖 AI 인사이트 (Gemini 또는 Claude) |
 | `POST /api/ai_expand` | AI로 키워드 고르기 |
 | `GET /api/keys` · `POST /api/setup` | 열쇠 상태 확인 · 저장 및 테스트 |

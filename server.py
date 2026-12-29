@@ -376,6 +376,7 @@ SUGGEST = {
 
 
 # 첫 주소가 안 되면 이어서 써 보는 주소
+SUGGEST_ERRORS = {}  # 사이트별 마지막 실패 이유 (오류 종류와 번호만)
 SUGGEST_BACKUP = {"bing": ["https://www.bing.com/osjson.aspx?query={q}"]}
 
 
@@ -389,7 +390,9 @@ def fetch_suggest(source, keyword):
                 words = parse(json.loads(r.read().decode("utf-8-sig", "replace")))
             break
         except Exception as e:
-            print(f"[suggest] {source} 실패: {type(e).__name__} {e}", flush=True)  # Vercel 로그에서 원인 확인용
+            # 실패 이유를 남겨 둡니다 (/api/suggest 응답의 X-Suggest-Error 와 Vercel 로그에서 확인)
+            SUGGEST_ERRORS[source] = f"{type(e).__name__} {getattr(e, 'code', '')}".strip()
+            print(f"[suggest] {source} 실패: {type(e).__name__} {e}", flush=True)
     if words is None:
         return source, None
     seen, out = set(), []
@@ -989,6 +992,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        for k, v in getattr(self, "extra_headers", {}).items():
+            self.send_header(k, v)
+        self.extra_headers = {}
         if cache:  # Vercel이 같은 질문의 답을 이만큼(초) 기억했다가 대신 답함 → 네이버 하루 5,000번 한도를 아낌
             self.send_header("Cache-Control", f"public, max-age=0, s-maxage={cache}")
         self.end_headers()
@@ -1071,6 +1077,9 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:  # API 오류를 화면에 그대로 보여줍니다
             status, body = 502, {"error": f"네이버 API 오류: {e}"}
         ok = status == 200 and api is analyze and body["docs"] is not None and not body["errors"]
+        if api is suggest_all and status == 200:
+            failed = [k for k, v in body.items() if v is None]
+            self.extra_headers = {"X-Suggest-Error": "; ".join(f"{k}: {SUGGEST_ERRORS.get(k, '?')}" for k in failed)} if failed else {}
         self.send_json(status, body, cache=docs_cache_seconds(3600) if ok else 0)
 
 

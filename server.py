@@ -387,11 +387,15 @@ def fetch_suggest(source, keyword):
         req = urllib.request.Request(u.format(q=urllib.parse.quote(keyword)), headers={"User-Agent": UA})
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
-                words = parse(json.loads(r.read().decode("utf-8-sig", "replace")))
+                text = r.read().decode("utf-8-sig", "replace")
+            try:
+                words = parse(json.loads(text))
+            except ValueError:
+                raise ValueError(f"{r.status} {r.headers.get('Content-Type')} {len(text)} {ascii(text[:100])}")
             break
         except Exception as e:
             # 실패 이유를 남겨 둡니다 (/api/suggest 응답의 X-Suggest-Error 와 Vercel 로그에서 확인)
-            SUGGEST_ERRORS[source] = f"{type(e).__name__} {getattr(e, 'code', '')}".strip()
+            SUGGEST_ERRORS[source] = (str(e) if type(e) is ValueError else f"{type(e).__name__} {getattr(e, 'code', '')}".strip())
             print(f"[suggest] {source} 실패: {type(e).__name__} {e}", flush=True)
     if words is None:
         return source, None

@@ -320,7 +320,7 @@ footer{border-top:1px solid var(--line);padding:50px 0 30px;color:var(--muted);f
 <div class="wrap"><div id="result"></div></div>
 
 <section id="expand"><div class="wrap">
-  <div class="sec-title"><h2>키워드 확장 🔎</h2><p>시드 키워드를 넣으면 네이버 검색광고 연관 키워드와 7개 사이트 자동완성 키워드를 모두 모아요.</p></div>
+  <div class="sec-title"><h2>키워드 확장 🔎</h2><p>시드 키워드를 넣으면 네이버 검색광고 연관 키워드와 6개 사이트 자동완성 키워드를 모두 모아요.</p></div>
   <form class="ex-form" id="exForm" autocomplete="off">
     <label><b>시드 키워드</b> 한 줄에 하나씩, 최대 5개
       <textarea id="exSeeds" placeholder="다이어트&#10;다이어트 식단&#10;직장인 다이어트"></textarea></label>
@@ -598,8 +598,8 @@ function copyTagsFor(d){
   try{navigator.clipboard.writeText(text).then(()=>toast(`태그 ${words.length}개를 복사했어요`),fallback)}catch{fallback()}
 }
 
-/* ---------- 📊 한눈에 보기: 7개 사이트 자동완성 키워드를 모아 비교 (모두 실제 데이터) ---------- */
-const OV_SITES=[["naver","네이버"],["google","구글"],["daum","다음"],["bing","빙"],["yahoo","야후"],["youtube","유튜브"],["etc","DuckDuckGo"]];
+/* ---------- 📊 한눈에 보기: 6개 사이트 자동완성 키워드를 모아 비교 (모두 실제 데이터) ---------- */
+const OV_SITES=[["naver","네이버"],["google","구글"],["daum","다음"],["yahoo","야후"],["youtube","유튜브"],["etc","DuckDuckGo"]];
 const norm=w=>w.replace(/\s+/g,"").toLowerCase();
 
 function renderOverview(k){
@@ -651,7 +651,7 @@ function renderOverview(k){
 const naverNews=k=>`https://search.naver.com/search.naver?where=news&query=${encodeURIComponent(k)}`;
 
 /* ---------- 🔎 키워드 확장: 검색광고 연관 키워드 + 자동완성, 포함/제외 필터, CSV ---------- */
-const SRC_NAME={"검색광고":"검색광고","naver":"네이버","google":"구글","daum":"다음","bing":"빙","yahoo":"야후","youtube":"유튜브","etc":"DuckDuckGo"};
+const SRC_NAME={"검색광고":"검색광고","naver":"네이버","google":"구글","daum":"다음","yahoo":"야후","youtube":"유튜브","etc":"DuckDuckGo"};
 let exData=null, exSort={key:"total",dir:-1};
 // 열을 처음 누를 때의 정렬 방향. 글÷검색량은 낮을수록 좋아서 처음 누르면 낮은 값부터(오름차순) 보여 줍니다
 const EX_FIRST_DIR={keyword:1,ratio:1};
@@ -666,7 +666,7 @@ async function runExpand(){
   const seeds=exSeeds.value.split("\n").map(x=>x.trim()).filter(Boolean);
   if(!seeds.length){exSeeds.focus();return}
   if(seeds.length>5) toast("시드 키워드는 5개까지만 써요");
-  exOut.innerHTML=`<p class="ex-bar">키워드를 모으는 중… (사이트 7곳 + 네이버 검색광고)</p>`;
+  exOut.innerHTML=`<p class="ex-bar">키워드를 모으는 중… (사이트 6곳 + 네이버 검색광고)</p>`;
   try{
     const res=await fetch(`/api/expand?q=${encodeURIComponent(seeds.slice(0,5).join("\n"))}`);
     exData=await res.json(); if(!res.ok) throw new Error(exData.error);
@@ -765,7 +765,7 @@ async function runExpandAI(){
   const {rows}=filteredExpand();
   const send=rows.slice(0,80).map(x=>({keyword:x.keyword,pc:x.pc,mobile:x.mobile,comp:x.comp,docs:typeof exDocs[x.keyword]==="number"||exDocs[x.keyword]==="200+"?exDocs[x.keyword]:null}));
   if(!send.length) return toast("보낼 키워드가 없어요");
-  exAIGo.disabled=true; exAIGo.textContent="AI가 고르는 중… (보통 20~90초)";
+  exAIGo.disabled=true; exAIGo.textContent="AI가 고르는 중… (보통 10~30초)";
   let d; try{ const r=await fetch("/api/ai_expand",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({provider:exAIProv.value,seeds:exData.seeds,rows:send})}); d=await r.json(); if(!r.ok) throw new Error(d.error); }
   catch(err){ d={error_note:err.message}; }
   exAIGo.disabled=false; exAIGo.textContent="AI로 다시 고르기";
@@ -925,7 +925,7 @@ async function bindAI(k){
   const showCost=()=>cost.textContent=`${NAME[cur()]} 사용 · ${COST[cur()]} · 같은 키워드는 1시간 동안 다시 묻지 않아요`;
   sel.onchange=showCost; showCost();
   go.onclick=async()=>{
-    go.disabled=true; go.textContent="AI가 분석하는 중… (보통 20~90초)";
+    go.disabled=true; go.textContent="AI가 분석하는 중… (보통 10~30초)";
     let d; try{ const r=await fetch(`/api/ai?q=${encodeURIComponent(k)}&provider=${cur()}`); d=await r.json(); if(!r.ok) throw new Error(d.error); }
     catch(err){ d={error_note:err.message}; }
     go.disabled=false; go.textContent="AI 인사이트 다시 생성하기";
@@ -987,7 +987,7 @@ const SITES={
     ["네이버 검색","naver",q=>`https://search.naver.com/search.naver?query=${q}`],
     ["다음 검색","daum",q=>`https://search.daum.net/search?q=${q}`],
     ["줌 검색",null,q=>`https://search.zum.com/search.zum?query=${q}`],
-    ["빙 검색","bing",q=>`https://www.bing.com/search?q=${q}`],
+    ["빙 검색",null,q=>`https://www.bing.com/search?q=${q}`],
     ["야후 검색","yahoo",q=>`https://search.yahoo.com/search?p=${q}`],
     ["기타 검색","etc",q=>`https://duckduckgo.com/?q=${q}`]
   ],
@@ -1066,7 +1066,7 @@ const stepData=[
     ["급상승 검색어 관련 뉴스 (네이버 뉴스)",()=>flashTo(document.querySelector("#rank .rank-row:not(.head)"))],
     ["검색어를 누르면 바로 분석",()=>document.querySelector("#rank [data-w]")?.click()]], "trend"],
   ["확장 단계","하나의 키워드를 여러 키워드로 넓힙니다.",[
-    ["사이트별 연관 키워드 (네이버·구글·다음·빙·야후·유튜브)",()=>analyzeThen(".sgrid")],
+    ["사이트별 연관 키워드 (네이버·구글·다음·야후·유튜브)",()=>analyzeThen(".sgrid")],
     ["키워드 확장 (포함/제외 필터 · CSV)",async()=>{exSeeds.value=exWord(); flashTo(document.getElementById("exForm")); await runExpand();}],
     ["#태그로 한 번에 복사",()=>analyzeThen(".tagbar")]], "sites"],
   ["선별 단계","쓸 만한 키워드를 골라냅니다. (네이버 검색광고 키 필요)",[

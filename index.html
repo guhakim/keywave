@@ -343,6 +343,7 @@ footer{border-top:1px solid var(--line);padding:50px 0 30px;color:var(--muted);f
     <div class="full">
       <button id="exGo">키워드 확장 시작</button>
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="exVolOnly"> 검색량 있는 것만</label>
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="exSeedOnly"> 시드가 든 것만</label>
     </div>
   </form>
   <div id="exOut"></div>
@@ -678,13 +679,17 @@ async function runExpand(){
 
 function filteredExpand(){
   const inc=words5(exInc.value).map(norm), exc=words5(exExc.value).map(norm);
+  // 현재 검색에 쓴 시드(최대 5개)를 포함할 단어와 같은 규칙(공백 제거·소문자)으로 맞춥니다. 시드가 없으면 이 필터는 아무것도 막지 않아요.
+  const seedN=(exData.seeds||[]).map(norm).filter(Boolean);
+  const seedOnlyOn=exSeedOnly.checked&&seedN.length>0;
   const vMin=+fVolMin.value||0, vMax=+fVolMax.value||Infinity, mob=+fMob.value||0, ctr=+fCtr.value||0;
   const advOn=fVolMin.value||fVolMax.value||fComp.value||fMob.value||fCtr.value;
-  // 왜 빠졌는지 따로 셉니다: 포함할 단어 조건에서 빠진 수 / 제외할 단어로 뺀 수 / 검색량 조건으로 뺀 수
-  let excluded=0, missedInc=0, missedVol=0;
+  // 왜 빠졌는지 따로 셉니다: 포함할 단어 조건에서 빠진 수 / 시드가 든 것만 조건에서 빠진 수 / 제외할 단어로 뺀 수 / 검색량 조건으로 뺀 수
+  let excluded=0, missedInc=0, missedSeed=0, missedVol=0;
   const rows=exData.items.filter(x=>{
     const k=norm(x.keyword);
     if(inc.length&&!inc.some(w=>k.includes(w))){missedInc++;return false}
+    if(seedOnlyOn&&!seedN.some(w=>k.includes(w))){missedSeed++;return false}
     if(exc.some(w=>k.includes(w))){excluded++;return false}
     if(exVolOnly.checked&&x.pc==null){missedVol++;return false}
     // 고급 필터 (하나라도 쓰면 검색량 없는 키워드는 제외)
@@ -708,17 +713,19 @@ function filteredExpand(){
     if(va==null||vb==null) return va==null?(vb==null?0:1):-1; // 한쪽이라도 값이 없으면 방향과 상관없이 뒤로
     return (va>vb?1:va<vb?-1:0)*exSort.dir;
   });
-  return {rows,excluded,missedInc,missedVol};
+  return {rows,excluded,missedInc,missedSeed,missedVol};
 }
 
 function renderExpand(){
   if(!exData) return;
-  const {rows,excluded,missedInc,missedVol}=filteredExpand(), SHOW=300;
+  const {rows,excluded,missedInc,missedSeed,missedVol}=filteredExpand(), SHOW=300;
   const total=exData.items.length, novol=rows.filter(x=>x.pc==null).length;
-  // 줄어든 수를 이유별로 나눠서 보여 줍니다 (포함 조건에서 빠진 수 / 제외 단어로 뺀 수 / 검색량 조건으로 뺀 수)
-  const cutOn={inc:words5(exInc.value).length>0, exc:words5(exExc.value).length>0, vol:exVolOnly.checked||!!(fVolMin.value||fVolMax.value||fComp.value||fMob.value||fCtr.value)};
+  exSeedOnly.disabled=!(exData.seeds||[]).length; // 시드가 없으면 쓸 수 없게 (결과도 막지 않음)
+  // 줄어든 수를 이유별로 나눠서 보여 줍니다 (포함 조건에서 빠진 수 / 시드 조건에서 빠진 수 / 제외 단어로 뺀 수 / 검색량 조건으로 뺀 수)
+  const cutOn={inc:words5(exInc.value).length>0, exc:words5(exExc.value).length>0, seed:exSeedOnly.checked&&(exData.seeds||[]).length>0, vol:exVolOnly.checked||!!(fVolMin.value||fVolMax.value||fComp.value||fMob.value||fCtr.value)};
   const cuts=[];
   if(missedInc||cutOn.inc) cuts.push(`포함할 단어 조건에서 빠짐 <b>${fmt(missedInc)}개</b>`);
+  if(missedSeed||cutOn.seed) cuts.push(`시드가 든 것만 조건에서 빠짐 <b>${fmt(missedSeed)}개</b>`);
   if(excluded||cutOn.exc) cuts.push(`제외할 단어로 뺌 <b>${fmt(excluded)}개</b>`);
   if(missedVol||cutOn.vol) cuts.push(`검색량 조건으로 뺌 <b>${fmt(missedVol)}개</b>`);
   const novolNote=novol?` · 자동완성만 · 검색량 미확인 ${fmt(novol)}개 포함`:"";
@@ -805,7 +812,7 @@ async function fetchDocsFor(rows){
   renderExpand();
 }
 exForm.onsubmit=e=>{e.preventDefault();runExpand()};
-[exInc,exExc,fVolMin,fVolMax,fMob,fCtr].forEach(el=>el.oninput=renderExpand); exVolOnly.onchange=renderExpand; fComp.onchange=renderExpand;
+[exInc,exExc,fVolMin,fVolMax,fMob,fCtr].forEach(el=>el.oninput=renderExpand); exVolOnly.onchange=renderExpand; exSeedOnly.onchange=renderExpand; fComp.onchange=renderExpand;
 
 /* ---------- 📈 트렌드 자세히 보기: 네이버 데이터랩 (HUB) ---------- */
 const SERIES=["#3987e5","#d95926","#199e70","#c98500","#d55181"]; // 범주형 팔레트 다크 1~5 (dataviz 기준 팔레트)
